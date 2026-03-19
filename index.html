@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GK Farm House</title>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+<style>
+:root {
+  --primary:#2e7d32;
+  --bg:#f4f7f4;
+  --card:#fff;
+  --text:#222;
+}
+
+body.dark {
+  --bg:#121212;
+  --card:#1e1e1e;
+  --text:#eee;
+}
+
+body {
+  margin:0;
+  font-family:Arial;
+  background:var(--bg);
+  color:var(--text);
+}
+
+header {
+  background:var(--primary);
+  color:white;
+  padding:12px;
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+}
+
+.container { padding:10px; }
+
+.card {
+  background:var(--card);
+  padding:12px;
+  margin:10px 0;
+  border-radius:10px;
+}
+
+input, select, button {
+  width:100%;
+  padding:8px;
+  margin:5px 0;
+}
+
+button {
+  background:var(--primary);
+  color:white;
+  border:none;
+  border-radius:6px;
+}
+
+.flex { display:flex; gap:10px; }
+
+.small-card {
+  flex:1;
+  text-align:center;
+  padding:10px;
+  border-radius:10px;
+  background:var(--card);
+}
+
+table {
+  width:100%;
+  font-size:12px;
+}
+
+td,th {
+  padding:5px;
+  text-align:center;
+}
+
+.action-btn {
+  font-size:10px;
+  padding:4px;
+}
+</style>
+</head>
+
+<body>
+
+<header>
+<span>🐔 GK Farm House</span>
+<button onclick="toggleDark()">🌙</button>
+</header>
+
+<div class="container">
+
+<!-- Dashboard -->
+<div class="card">
+<h3>Dashboard</h3>
+
+<div class="flex">
+<div class="small-card">Income<br><b id="income">0</b></div>
+<div class="small-card">Expense<br><b id="expense">0</b></div>
+<div class="small-card">Profit<br><b id="profit">0</b></div>
+</div>
+
+<canvas id="chart"></canvas>
+<canvas id="chart2"></canvas>
+
+</div>
+
+<!-- Add Entry -->
+<div class="card">
+<h3>Add Entry</h3>
+
+<input type="date" id="date">
+
+<select id="type">
+<option>Income</option>
+<option>Expense</option>
+</select>
+
+<select id="category">
+<option>Feed</option>
+<option>Medicine</option>
+<option>Labour</option>
+<option>Chicks Purchase</option>
+<option>Transport</option>
+<option>Misc</option>
+</select>
+
+<input id="note" placeholder="Particulars">
+<input id="amount" type="number" placeholder="Amount">
+
+<select id="mode">
+<option>Cash</option>
+<option>UPI</option>
+<option>Bank</option>
+</select>
+
+<button onclick="saveEntry()">Save Entry</button>
+</div>
+
+<!-- Entries -->
+<div class="card">
+<h3>Entries</h3>
+<table id="table"></table>
+</div>
+
+<!-- Bird Tracker -->
+<div class="card">
+<h3>Bird Tracker</h3>
+
+<input id="birdsAdded" type="number" placeholder="Add Birds">
+<input id="birdsDead" type="number" placeholder="Mortality">
+<input id="birdsSold" type="number" placeholder="Sold">
+
+<button onclick="updateBirds()">Update</button>
+
+<p>Remaining: <b id="remainingBirds">0</b></p>
+</div>
+
+<!-- Backup -->
+<div class="card">
+<h3>Backup & Restore</h3>
+<button onclick="backup()">Download Backup</button>
+<input type="file" onchange="restore(event)">
+</div>
+
+</div>
+
+<script>
+
+let db = JSON.parse(localStorage.getItem("farmDB")) || {
+  entries:[],
+  birds:{a:0,d:0,s:0}
+};
+
+let editIndex = -1;
+let chart1, chart2;
+
+/* SAVE DATA */
+function persist(){
+  localStorage.setItem("farmDB", JSON.stringify(db));
+}
+
+/* ADD / EDIT ENTRY */
+function saveEntry(){
+
+  let entry = {
+    date:date.value,
+    type:type.value,
+    cat:category.value,
+    note:note.value,
+    amt:+amount.value
+  };
+
+  if(editIndex>-1){
+    db.entries[editIndex]=entry;
+    editIndex=-1;
+  } else {
+    db.entries.push(entry);
+  }
+
+  persist();
+  render();
+}
+
+/* DELETE */
+function del(i){
+  db.entries.splice(i,1);
+  persist();
+  render();
+}
+
+/* EDIT */
+function edit(i){
+  let e=db.entries[i];
+  date.value=e.date;
+  type.value=e.type;
+  category.value=e.cat;
+  note.value=e.note;
+  amount.value=e.amt;
+  editIndex=i;
+}
+
+/* RENDER */
+function render(){
+
+  let income=0, expense=0;
+
+  table.innerHTML="<tr><th>Date</th><th>Type</th><th>Amt</th><th>Action</th></tr>";
+
+  db.entries.forEach((e,i)=>{
+
+    if(e.type==="Income") income+=e.amt;
+    else expense+=e.amt;
+
+    table.innerHTML+=`
+    <tr>
+    <td>${e.date}</td>
+    <td>${e.type}</td>
+    <td>${e.amt}</td>
+    <td>
+      <button class="action-btn" onclick="edit(${i})">Edit</button>
+      <button class="action-btn" onclick="del(${i})">Del</button>
+    </td>
+    </tr>`;
+  });
+
+  incomeEl.innerText=income;
+  expenseEl.innerText=expense;
+  profitEl.innerText=income-expense;
+
+  drawCharts();
+  updateBirdUI();
+}
+
+/* CHARTS */
+function drawCharts(){
+
+  if(chart1) chart1.destroy();
+  if(chart2) chart2.destroy();
+
+  let monthly = {};
+  let categoryExpense = {};
+
+  db.entries.forEach(e=>{
+    let month = e.date?.slice(0,7);
+
+    if(!monthly[month]) monthly[month]={inc:0,exp:0};
+
+    if(e.type==="Income"){
+      monthly[month].inc+=e.amt;
+    } else {
+      monthly[month].exp+=e.amt;
+
+      if(!categoryExpense[e.cat]) categoryExpense[e.cat]=0;
+      categoryExpense[e.cat]+=e.amt;
+    }
+  });
+
+  let labels = Object.keys(monthly);
+  let profitData = labels.map(m=>monthly[m].inc - monthly[m].exp);
+
+  chart1 = new Chart(document.getElementById("chart"), {
+    type:'line',
+    data:{
+      labels:labels,
+      datasets:[{
+        label:"Monthly Profit",
+        data:profitData,
+        borderColor:"green",
+        fill:false
+      }]
+    }
+  });
+
+  chart2 = new Chart(document.getElementById("chart2"), {
+    type:'pie',
+    data:{
+      labels:Object.keys(categoryExpense),
+      datasets:[{
+        data:Object.values(categoryExpense)
+      }]
+    }
+  });
+}
+
+/* BIRDS */
+function updateBirds(){
+  db.birds.a+=+birdsAdded.value||0;
+  db.birds.d+=+birdsDead.value||0;
+  db.birds.s+=+birdsSold.value||0;
+  persist();
+  updateBirdUI();
+}
+
+function updateBirdUI(){
+  let r = db.birds.a - db.birds.d - db.birds.s;
+  remainingBirds.innerText=r;
+}
+
+/* BACKUP */
+function backup(){
+  let blob=new Blob([JSON.stringify(db)]);
+  let a=document.createElement("a");
+  a.href=URL.createObjectURL(blob);
+  a.download="GK_Farm_Backup.json";
+  a.click();
+}
+
+function restore(e){
+  let file=e.target.files[0];
+  let reader=new FileReader();
+  reader.onload=()=>{
+    db=JSON.parse(reader.result);
+    persist();
+    render();
+  };
+  reader.readAsText(file);
+}
+
+/* DARK MODE */
+function toggleDark(){
+  document.body.classList.toggle("dark");
+  localStorage.setItem("dark",document.body.classList.contains("dark"));
+}
+
+if(localStorage.getItem("dark")==="true"){
+  document.body.classList.add("dark");
+}
+
+/* INIT */
+let incomeEl=document.getElementById("income");
+let expenseEl=document.getElementById("expense");
+let profitEl=document.getElementById("profit");
+
+render();
+
+</script>
+
+</body>
+</html>
